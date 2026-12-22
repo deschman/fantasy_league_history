@@ -10,9 +10,12 @@ python3 scripts/get_sleeper_data.py
 
 The default league is `1309648546055610368`. The script follows
 `previous_league_id` back to the earliest linked season and exports completed
-seasons only (currently 2022–2025). Files are written to `data/sleeper/`,
+seasons. Files are written to `data/sleeper/`,
 regardless of your working directory. Re-running replaces these generated files.
-Do not manually edit the generated Sleeper crosswalk if you need to preserve edits.
+The direct exporter writes blank `inheriting_owner` values; back up and restore
+manual franchise mappings when running it by hand. The annual hardening workflow
+preserves mappings by season, league, roster, and stable owner ID, and aborts if
+an existing override cannot be matched exactly.
 The existing ESPN files are never modified.
 
 ```sh
@@ -74,6 +77,23 @@ Run the offline regression tests:
 python3 -m unittest discover -s scripts -p 'test_get_sleeper_data.py'
 ```
 
+## Annual completed-season hardening
+
+The `.github/workflows/harden-sleeper-data.yml` workflow checks daily in
+February and March. Update `.github/sleeper-refresh.json` once per NFL season
+with the target fantasy season and official Super Bowl date. The date gate opens
+seven calendar days after the Super Bowl; date eligibility alone is insufficient:
+Sleeper must also report the linked league as `complete`.
+
+The workflow discovers the next league through archived owner IDs and
+`previous_league_id`, exports into staging, regenerates standings, details, and
+acquisition evidence, restores exact known franchise overrides, checks for
+duplicate/missing season data, and runs all Python and Node tests against the
+candidate archive. It opens or updates a review PR; it never pushes data directly
+to `main`. Merging the PR triggers the Pages workflow. Manual dispatch defaults
+to a dry run. The job uses only public Sleeper APIs and the checked-in ESPN
+migration snapshot; it never needs ESPN cookies.
+
 ## ESPN credentials
 
 The legacy exporter (`get_epsn_data.py`, original filename preserved) reads
@@ -103,10 +123,11 @@ python3 scripts/get_sleeper_details.py
 ```
 
 This separate, standard-library-only exporter writes `data/sleeper/details.json`
-for 2022–2025. It starts at the latest completed league
-`1179896124247248896`; it never requests 2026. Override `--league-id` or
-`--data-dir` as needed. Non-completed leagues are skipped by the command and
-rejected by the season exporter.
+for completed seasons in the supplied league chain. Its default league ID is
+the latest completed league known when this exporter was last updated; override
+`--league-id` or `--data-dir` as needed. The annual hardening workflow always
+supplies the dynamically discovered latest league ID. Non-completed leagues are
+skipped by the command and rejected by the season exporter.
 
 Existing standings/crosswalks supply roster IDs and are never modified.
 The JSON contains regular-season boundaries, explicit title-bracket winners,
@@ -267,7 +288,9 @@ Sleeper. Future picks use mean round returns across completed Sleeper rookie
 drafts, including zero-return players; a pick traded away before selection
 gets no replacement-asset credit. Missing inputs fail explicitly rather than
 silently substituting neutral grades. See the project README for grade bands
-and coverage limitations. No current-season data is requested.
+and coverage limitations. The manual completed-season exporters do not request
+in-progress current data; the annual hardening workflow runs only after Sleeper
+marks the target season complete.
 
 ```sh
 python3 -m unittest discover -s scripts -p 'test_trade_assets.py'

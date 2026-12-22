@@ -1,0 +1,67 @@
+name: Harden completed Sleeper season
+
+on:
+  schedule:
+    # The script gates on the configured Super Bowl date + 7 days.
+    - cron: "15 14 * 2,3 *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Export and validate without installing files or opening a PR
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sleeper-data-hardening
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Test current archive and exporters
+        run: |
+          python -m unittest discover -s scripts -p 'test_*.py'
+          node --test src/fe/*.test.mjs
+      - name: Stage, export, and validate target season
+        id: refresh
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          args=()
+          if [[ "$DRY_RUN" == "true" ]]; then args+=(--dry-run); fi
+          python scripts/harden_sleeper_archive.py \
+            --config .github/sleeper-refresh.json \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --github-output "$GITHUB_OUTPUT" \
+            "${args[@]}"
+      - name: Create or update season review PR
+        if: steps.refresh.outputs.changes == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: automation/sleeper-season-${{ steps.refresh.outputs.season }}
+          delete-branch: true
+          add-paths: data/sleeper/**
+          commit-message: "data: harden Sleeper ${{ steps.refresh.outputs.season }} season"
+          title: "Harden Sleeper ${{ steps.refresh.outputs.season }} season data"
+          body: |
+            Automated Sleeper archive refresh after the configured Super Bowl date plus seven days.
+
+            - Refreshes standings, crosswalk, matchups, champions, details, and acquisition evidence as one validated snapshot.
+            - Preserves existing manual `inheriting_owner` mappings.
+            - Runs the complete Python and frontend test suites before proposing this update.
+
+            Please review the public data/crosswalk changes before merging. Merging this PR triggers the existing GitHub Pages deployment.

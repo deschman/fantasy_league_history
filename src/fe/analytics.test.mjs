@@ -12,9 +12,17 @@ const sources = await Promise.all(["espn", "sleeper"].map(async (platform) => {
     .map(async (filename) => parseCSV(await readFile(new URL(`../../data/${platform}/${filename}`, import.meta.url), "utf8"))));
   return { platform, standings, crosswalk, matchups };
 }));
-const history = buildHistory(sources);
-const details = JSON.parse(await readFile(new URL("../../data/sleeper/details.json", import.meta.url), "utf8"));
-const analytics = buildAnalytics(history, sources, details);
+const allHistory = buildHistory(sources);
+const allDetails = JSON.parse(await readFile(new URL("../../data/sleeper/details.json", import.meta.url), "utf8"));
+const history = allHistory.filter((row) => row.season <= 2025);
+const historicalSources = sources.map((source) => ({
+  ...source,
+  standings: source.standings.filter((row) => Number(row.season) <= 2025),
+  crosswalk: source.crosswalk.filter((row) => Number(row.season) <= 2025),
+  matchups: source.matchups.filter((row) => Number(row.season) <= 2025),
+}));
+const details = { ...allDetails, seasons: allDetails.seasons.filter((season) => season.season <= 2025) };
+const analytics = buildAnalytics(history, historicalSources, details);
 
 test("completed-season weekly records reconcile; early ESPN data is usable", () => {
   assert.equal(analytics.coverage.length, 10);
@@ -32,6 +40,15 @@ test("completed-season weekly records reconcile; early ESPN data is usable", () 
   assert.equal(differences.length, 2);
   assert.ok(differences.some((note) => note.includes("1602.20")));
   assert.ok(differences.some((note) => note.includes("1456.42")));
+});
+
+test("full analytics accepts every exported completed season without duplicate games", () => {
+  const expanded = buildAnalytics(allHistory, sources, allDetails);
+  const expectedSeasons = new Set(allHistory.map((row) => row.season));
+  assert.equal(expanded.coverage.length, expectedSeasons.size);
+  assert.ok(expanded.games.length >= analytics.games.length);
+  assert.equal(new Set(expanded.games.map((game) => game.id)).size, expanded.games.length);
+  assert.equal(expanded.coverage.at(-1).season, Math.max(...expectedSeasons));
 });
 
 test("title-bracket wins exclude byes, third-place, fifth-place, and consolation games", () => {

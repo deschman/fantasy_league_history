@@ -13,6 +13,7 @@ const sources = await Promise.all(["espn", "sleeper"].map(async (platform) => ({
   crosswalk: await loadCSV(platform, "crosswalk.csv"),
 })));
 const history = buildHistory(sources);
+const historicalHistory = history.filter((row) => row.season <= 2025);
 
 test("CSV handles commas, escaped quotes, CRLF, BOM, newlines and empty values", () => {
   assert.deepEqual(parseCSV('\uFEFFname,note,empty\r\n"Team, one","A ""quote""\nmore",\r\n'), [
@@ -23,25 +24,26 @@ test("CSV handles commas, escaped quotes, CRLF, BOM, newlines and empty values",
   assert.throws(() => parseCSV("a,a\n1,2"), /Duplicate/);
 });
 
-test("real data combines all 100 team-seasons from 2016 through 2025", () => {
-  assert.equal(history.length, 100);
-  assert.deepEqual([...new Set(history.map((row) => row.season))], Array.from({ length: 10 }, (_, i) => 2016 + i));
+test("real data combines one complete league row per archived season and team", () => {
+  const seasons = [...new Set(history.map((row) => row.season))].sort((a, b) => a - b);
+  assert.equal(history.length, sources.reduce((sum, source) => sum + source.standings.length, 0));
+  assert.deepEqual(seasons, Array.from({ length: seasons.at(-1) - seasons[0] + 1 }, (_, i) => seasons[0] + i));
   assert.equal(history.filter((row) => row.platform === "espn").length, 60);
-  assert.equal(history.filter((row) => row.platform === "sleeper").length, 40);
+  assert.ok(history.filter((row) => row.platform === "sleeper").length >= 40);
   assert.ok(history.some((row) => row.team === "Slingin' Penix, Kickin' D"));
 });
 
 test("Zane is joined across platforms with the corrected crosswalk", () => {
   assert.ok(sources[0].crosswalk.every((row) => row.owner !== "ZaneThirty"));
-  const zane = aggregate(history).find((group) => group.name === "ZaneThiry");
+  const zane = aggregate(historicalHistory).find((group) => group.name === "ZaneThiry");
   assert.equal(zane.seasons.length, 10);
   assert.equal(zane.titles, 2);
   assert.equal(zane.id, "sleeper:842532544766418944");
 });
 
 test("franchise inheritance changes attribution without changing league totals", () => {
-  const franchises = aggregate(history, "franchise");
-  const owners = aggregate(history, "owner");
+  const franchises = aggregate(historicalHistory, "franchise");
+  const owners = aggregate(historicalHistory, "owner");
   const rossFranchise = franchises.find((group) => group.name === "RossMcCloskey");
   const rossOwner = owners.find((group) => group.name === "RossMcCloskey");
   assert.equal(rossFranchise.seasons.length, 10);
@@ -59,7 +61,11 @@ test("franchise inheritance changes attribution without changing league totals",
 });
 
 test("adding an inheriting owner merges franchises without merging actual owners", () => {
-  const updated = structuredClone(sources);
+  const updated = structuredClone(sources).map((source) => ({
+    ...source,
+    standings: source.standings.filter((row) => Number(row.season) <= 2025),
+    crosswalk: source.crosswalk.filter((row) => Number(row.season) <= 2025),
+  }));
   const gcMappings = updated.find((source) => source.platform === "espn").crosswalk
     .filter((row) => row.owner === "GC");
   assert.equal(gcMappings.length, 3);
@@ -93,8 +99,8 @@ test("adding an inheriting owner merges franchises without merging actual owners
 
 test("all podiums match the champion CSVs across both sources", async () => {
   const podiums = seasonPodiums(history);
-  assert.equal(podiums.length, 10);
-  assert.equal(podiums[0].season, 2025);
+  assert.equal(podiums.length, new Set(history.map((row) => row.season)).size);
+  assert.equal(podiums[0].season, Math.max(...history.map((row) => row.season)));
   for (const platform of ["espn", "sleeper"]) {
     for (const champion of await loadCSV(platform, "champions.csv")) {
       const { podium } = podiums.find((entry) => entry.season === Number(champion.season));
@@ -103,7 +109,7 @@ test("all podiums match the champion CSVs across both sources", async () => {
       }
     }
   }
-  assert.equal(aggregate(history).reduce((sum, group) => sum + group.titles, 0), 10);
+  assert.equal(aggregate(history).reduce((sum, group) => sum + group.titles, 0), podiums.length);
 });
 
 test("standings metrics sort correctly without mutating their input", () => {
@@ -147,6 +153,7 @@ test("renamed Sleeper users stay joined by stable owner ID", () => {
   const renamed = structuredClone(sources);
   const mapping = renamed[1].crosswalk.find((row) => row.owner === "ZaneThiry" && row.season === "2025");
   mapping.owner = "NewZaneName";
-  const zane = aggregate(buildHistory(renamed)).find((group) => group.name === "NewZaneName");
-  assert.equal(zane.seasons.length, 10);
+  const renamedHistory = buildHistory(renamed);
+  const zane = aggregate(renamedHistory).find((group) => group.name === "NewZaneName");
+  assert.equal(zane.seasons.length, renamedHistory.filter((row) => row.owner.id === zane.id).length);
 });

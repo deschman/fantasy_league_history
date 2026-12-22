@@ -24,10 +24,14 @@ const combined = [...rows, ...espnRows];
 const tradeGrades = buildTradeGrades(history, sources, combined, payload, espnPayload);
 const sum = (groups, field) => groups.reduce((total, group) => total + group[field], 0);
 
-test("real trade assets resolve, grade margins reconcile, and unmade picks use all 40 selections per round", () => {
-  assert.equal(tradeGrades.reports.length, 201);
-  assert.equal(tradeGrades.averages.length, 5);
-  assert.ok(tradeGrades.averages.every((entry) => entry.count === 40));
+test("real trade assets resolve, grade margins reconcile, and unmade picks use completed draft samples", () => {
+  assert.equal(tradeGrades.reports.length, payload.trades.length + espnPayload.trades.length);
+  const expectedByRound = new Map();
+  for (const draft of payload.rookieDrafts) for (const pick of draft.picks) {
+    expectedByRound.set(pick.round, (expectedByRound.get(pick.round) ?? 0) + 1);
+  }
+  assert.equal(tradeGrades.averages.length, expectedByRound.size);
+  assert.ok(tradeGrades.averages.every((entry) => entry.count === expectedByRound.get(entry.round)));
   assert.ok(tradeGrades.reports.some((report) => report.estimated));
   assert.ok(tradeGrades.reports.some((report) => report.issues.length));
   for (const report of tradeGrades.reports) {
@@ -85,8 +89,9 @@ test("grades and auditable trade reports render in every era and attribution mod
 });
 
 test("every starter has matched point-source evidence; only completed seasons are included", () => {
-  assert.equal(rows.length, 6225);
-  assert.ok(rows.every((row) => row.season >= 2022 && row.season <= 2025));
+  assert.equal(rows.length, analytics.starters.length);
+  const sleeperSeasons = [...new Set(analytics.coverage.filter((row) => row.platform === "sleeper").map((row) => row.season))];
+  assert.ok(rows.every((row) => sleeperSeasons.includes(row.season)));
   assert.ok(rows.some((row) => row.acquiredSeason < row.season));
   assert.ok(rows.some((row) => row.source === "unknown"));
   assert.ok(rows.some((row) => row.source === "trade"));
@@ -98,7 +103,7 @@ test("every starter has matched point-source evidence; only completed seasons ar
 test("bucket totals and shares reconcile with actual starter points in every scope", () => {
   for (const scope of ["regular", "playoff", "all"]) {
     for (const mode of ["franchise", "owner"]) {
-      for (const season of ["", "2022", "2023", "2024", "2025"]) {
+      for (const season of ["", ...[...new Set(rows.map((row) => String(row.season)))].sort()]) {
         const groups = acquisitionSummary(rows, analytics.games, history, mode, season, scope);
         const eligible = rows.filter((row) => (!season || row.season === Number(season)) &&
           (scope === "all" ? row.stage !== "bye" : row.stage === scope));
@@ -116,10 +121,17 @@ test("bucket totals and shares reconcile with actual starter points in every sco
 
 test("weekly team reconciliation does not silently substitute roster totals", () => {
   const groups = acquisitionSummary(rows, analytics.games, history);
-  assert.equal(sum(groups, "points"), 6133992);
-  assert.equal(sum(groups, "teamPoints"), 6133992);
-  assert.equal(sum(groups, "adjustment"), 0);
-  const ron = groups.find((group) => group.name === "RonnieM20");
+  const starterPoints = rows.filter((row) => row.stage === "regular").reduce((total, row) => total + row.points, 0);
+  const teamPoints = analytics.games.filter((game) => game.platform === "sleeper" && game.stage === "regular")
+    .reduce((total, game) => total + game.total, 0);
+  assert.equal(sum(groups, "points"), starterPoints);
+  assert.equal(sum(groups, "teamPoints"), teamPoints);
+  assert.equal(sum(groups, "adjustment"), teamPoints - starterPoints);
+  const historicalRows = rows.filter((row) => row.season <= 2025);
+  const historicalGames = analytics.games.filter((game) => game.season <= 2025);
+  const historicalHistory = history.filter((row) => row.season <= 2025);
+  const ron = acquisitionSummary(historicalRows, historicalGames, historicalHistory, "franchise")
+    .find((group) => group.name === "RonnieM20");
   assert.equal(ron.standingPoints - ron.teamPoints, -100);
 });
 
@@ -249,7 +261,8 @@ test("combined source totals conserve points and exclude unavailable ESPN years 
   for (const mode of ["franchise", "owner"]) {
     for (const era of ["all", "espn", "sleeper"]) {
       for (const scope of ["regular", "playoff", "all"]) {
-        for (const season of ["", "2018", "2019", "2020", "2021", "2025"]) {
+        const seasons = [...new Set(combined.map((row) => String(row.season)))].sort();
+        for (const season of ["", ...seasons]) {
           const groups = acquisitionSummary(combined, analytics.games, history, mode, season, scope, era);
           const eligible = combined.filter((row) => (era === "all" || row.platform === era) &&
             (!season || row.season === Number(season)) && (scope === "all" ? row.stage !== "bye" : row.stage === scope));
@@ -267,7 +280,8 @@ test("combined source totals conserve points and exclude unavailable ESPN years 
   assert.equal(sum(espn, "points"), 5812240);
   assert.equal(sum(espn, "teamPoints"), 5812140);
   assert.equal(sum(espn, "adjustment"), -100);
-  assert.equal(sum(acquisitionSummary(combined, analytics.games, history), "points"), 11946232);
+  const regularPoints = combined.filter((row) => row.stage === "regular").reduce((total, row) => total + row.points, 0);
+  assert.equal(sum(acquisitionSummary(combined, analytics.games, history), "points"), regularPoints);
   assert.equal(sum(acquisitionSummary(combined, analytics.games, history, "franchise", "", "playoff"), "points"),
     sum(acquisitionSummary(rows, analytics.games, history, "franchise", "", "playoff"), "points"));
 });
