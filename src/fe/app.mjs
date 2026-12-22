@@ -4,7 +4,7 @@ import { renderFeature } from "./features.mjs";
 import { attachAcquisitions, attachESPN } from "./acquisitions.mjs";
 import { renderAcquisitions } from "./acquisition-view.mjs";
 import { buildTradeGrades } from "./acquisition-grades.mjs";
-import { fetchCurrentSeason, provisionalHistoryRows } from "./sleeper-live.mjs";
+import { discoverCurrentLeague, fetchCurrentSeason, provisionalHistoryRows } from "./sleeper-live.mjs";
 import { renderCurrentMatchup } from "./current-matchup.mjs";
 import { escapeHTML, number, percent, record, ordinal, sectionHeading } from "./ui.mjs";
 
@@ -16,17 +16,12 @@ const state = { view: ["acquisitions", "current-matchup"].includes(queryView) ? 
   minStarts: "1", playerSort: "points", draftSeason: "", draftManager: "", draftQuery: "",
   acquisitionSeason: "", acquisitionManager: "", acquisitionScope: "regular",
   liveLeagueId: "", liveData: null, liveLoading: false, liveError: "", liveWeek: "", liveFetchedAt: "",
-  liveStorageNote: "", includeCurrent: false };
+  liveDiscovery: null, includeCurrent: false };
 let history = [];
 let analytics;
 let acquisitions;
 let tradeGrades;
-
-try {
-  state.liveLeagueId = localStorage.getItem("fantasy-league-history.sleeper-league-id") || "";
-} catch {
-  state.liveStorageNote = "Browser storage is unavailable; your league ID will not persist after this visit.";
-}
+let sleeperCrosswalk = [];
 
 function avatar(name, large = false) {
   let hash = 0;
@@ -174,12 +169,23 @@ function render() {
   }
 }
 
-async function updateCurrentSeason(leagueId, week) {
+async function updateCurrentSeason(week, rediscover = false) {
   state.liveLoading = true;
   state.liveError = "";
   render();
   try {
-    state.liveData = await fetchCurrentSeason(leagueId, { week: week || undefined });
+    if (rediscover || !state.liveLeagueId) {
+      const discovery = await discoverCurrentLeague(sleeperCrosswalk);
+      if (state.liveData && state.liveData.leagueId !== discovery.leagueId) {
+        state.liveData = null;
+        state.liveFetchedAt = "";
+      }
+      state.liveDiscovery = discovery;
+      state.liveLeagueId = discovery.leagueId;
+    }
+    const data = await fetchCurrentSeason(state.liveLeagueId, { week: week || undefined });
+    state.liveData = { ...data, archiveSeason: state.liveDiscovery.archiveSeason,
+      matchedOwners: state.liveDiscovery.matchedOwners };
     state.liveWeek = String(state.liveData.week);
     state.liveFetchedAt = new Date().toISOString();
   } catch (error) {
@@ -189,30 +195,6 @@ async function updateCurrentSeason(leagueId, week) {
     render();
   }
 }
-
-document.addEventListener("submit", (event) => {
-  if (event.target.id !== "live-config") return;
-  event.preventDefault();
-  const leagueId = $("#liveLeagueId").value.trim();
-  if (!/^\d+$/.test(leagueId)) {
-    state.liveError = "Enter a numeric Sleeper league ID.";
-    render();
-    return;
-  }
-  state.liveLeagueId = leagueId;
-  state.liveWeek = "";
-  state.liveStorageNote = "";
-  if (state.liveData?.leagueId !== leagueId) {
-    state.liveData = null;
-    state.liveFetchedAt = "";
-  }
-  try {
-    localStorage.setItem("fantasy-league-history.sleeper-league-id", leagueId);
-  } catch {
-    state.liveStorageNote = "Browser storage is unavailable; your league ID will not persist after this visit.";
-  }
-  void updateCurrentSeason(leagueId);
-});
 
 document.addEventListener("click", (event) => {
   const tradeLink = event.target.closest("[data-trade-report]");
@@ -230,9 +212,12 @@ document.addEventListener("click", (event) => {
   }
   const button = event.target.closest("button");
   if (!button) return;
-  if (button.dataset.view) {
+  if (button.dataset.refreshLive) {
+    void updateCurrentSeason(undefined, true);
+  } else if (button.dataset.view) {
     state.view = button.dataset.view;
     render();
+    if (state.view === "current-matchup" && !state.liveData && !state.liveLoading) void updateCurrentSeason();
   } else if (button.dataset.season) {
     state.season = Number(button.dataset.season);
     render();
@@ -259,7 +244,7 @@ document.addEventListener("click", (event) => {
 });
 document.addEventListener("change", (event) => {
   if (event.target.id === "liveWeek") {
-    void updateCurrentSeason(state.liveLeagueId, event.target.value);
+    void updateCurrentSeason(event.target.value);
     return;
   }
   if (event.target.id === "includeCurrent") {
@@ -296,6 +281,7 @@ async function loadArchive() {
     }));
     return { platform, standings, crosswalk, matchups };
   }));
+  sleeperCrosswalk = sources.find((source) => source.platform === "sleeper").crosswalk;
   history = buildHistory(sources);
   const detailResponse = await fetch(new URL("../../data/sleeper/details.json", import.meta.url));
   if (!detailResponse.ok) throw new Error(`Could not load Sleeper historical details (HTTP ${detailResponse.status})`);
@@ -316,6 +302,7 @@ async function loadArchive() {
   $("#status").hidden = true;
   $("#archive").hidden = false;
   render();
+  if (state.view === "current-matchup") void updateCurrentSeason();
 }
 
 loadArchive().catch((error) => {

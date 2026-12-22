@@ -16,8 +16,8 @@ Open <http://127.0.0.1:8000>. HTTP is required for loading CSVs; opening
 
 There are no frontend dependencies, build steps, external fonts, or backend.
 The page uses native browser JavaScript modules and fetch. Historical data is
-loaded from the checked-in archive; the Current matchup view contacts Sleeper's
-read-only API only when you submit a league ID or change its selected week.
+loaded from the checked-in archive; the Current matchup view discovers the league
+and contacts Sleeper's read-only API when you open or refresh it or select a week.
 
 ## Views
 
@@ -25,8 +25,10 @@ read-only API only when you submit a league ID or change its selected week.
   finals, podiums, and average final finish. Search by manager or historical team
   name. Expand a manager for title years, finals, best/worst finishes, verified
   Sleeper playoff record, and season results.
-- **Current matchup:** enter a Sleeper league ID to fetch current-season records
-  and scoring-period matchups on demand. The ID is saved in this browser only.
+- **Current matchup:** automatically discover the current Sleeper league from
+  the latest archived league and its known stable member IDs, then fetch current-
+  season records and scoring-period matchups. No league ID needs to be entered
+  or saved.
   Scores can be incomplete or change while games are live; choose a current or
   past week. This view does not generate an LLM narrative. In Standings, opt in
   to include fetched current-season records and points as provisional totals;
@@ -292,8 +294,8 @@ Do not select `src/fe/` as the deployment root.
 **Publishing makes the included CSV data public.** Review the usernames and
 historical real names in `data/` before publishing. Do not publish your local
 virtual environment or scripts containing private credentials. Live Sleeper
-calls are read-only and use no credentials; the configured league ID is stored
-in browser local storage and is not included in the Pages artifact. The included
+calls are read-only and use no credentials; the league ID is inferred at runtime
+and is not persisted. The included
 `.gitignore` excludes `.env` files containing local ESPN authentication cookies.
 The ESPN exporter reads them from the project-root `.env` or environment variables;
 see [credential setup](scripts/README.md#espn-credentials). Never force-add `.env`. Scripts,

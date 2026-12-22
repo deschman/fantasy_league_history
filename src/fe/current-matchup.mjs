@@ -20,21 +20,15 @@ function matchupCard(matchup, week, currentWeek) {
   </article>`;
 }
 
-export function renderCurrentMatchup({ liveLeagueId, liveData, liveLoading, liveError, liveFetchedAt, liveWeek, liveStorageNote }) {
-  const savedValue = e(liveLeagueId || "");
-  const setup = `<form id="live-config" class="live-config">
-    <label for="liveLeagueId">Sleeper league ID
-      <input id="liveLeagueId" name="leagueId" type="text" inputmode="numeric" autocomplete="off" pattern="[0-9]+"
-        value="${savedValue}" placeholder="Paste the league ID" required>
-    </label>
-    <button type="submit" class="primary-button" ${liveLoading ? "disabled" : ""}>${liveLoading ? "Fetching…" : liveData ? "Save ID & refresh" : "Save ID & fetch season"}</button>
-  </form>
-  <p class="section-footnote">Read-only data is fetched from Sleeper when requested. The league ID is saved only in this browser; no login or password is needed.</p>`;
+export function renderCurrentMatchup({ liveData, liveLoading, liveError, liveFetchedAt, liveWeek }) {
+  const setup = `<div class="live-config"><p>We’ll find the current league from the latest archived Sleeper season and its known members.</p>
+    <button type="button" class="primary-button" data-refresh-live="true" ${liveLoading ? "disabled" : ""}>
+      ${liveLoading ? "Finding league…" : liveData ? "Refresh current data" : "Find current league"}</button>
+  </div><p class="section-footnote">This uses Sleeper’s read-only API. No league ID, login, or password is needed.</p>`;
   const error = liveError ? `<p class="live-error" role="alert">${e(liveError)}</p>` : "";
-  const storageNote = liveStorageNote ? `<p class="coverage-note">${e(liveStorageNote)}</p>` : "";
-  if (!liveData) return sectionHeading("SLEEPER · LIVE DATA", "Current matchup", "Fetch the current season and inspect weekly scores. LLM-generated narrative is not enabled yet.") +
-    setup + error + storageNote + (liveLoading ? '<p class="empty" role="status">Contacting Sleeper…</p>' :
-      '<p class="empty">Add your Sleeper league ID above to load current-season data.</p>');
+  if (!liveData) return sectionHeading("SLEEPER · LIVE DATA", "Current matchup", "Discover the current season and inspect weekly scores. LLM-generated narrative is not enabled yet.") +
+    setup + error + (liveLoading ? '<p class="empty" role="status">Finding your league and loading matchup data…</p>' :
+      '<p class="empty">Open this tab to find and load the current Sleeper season.</p>');
 
   const week = Number(liveLoading ? liveData.week : liveWeek || liveData.week);
   const matchups = liveData.matchups;
@@ -43,11 +37,12 @@ export function renderCurrentMatchup({ liveLeagueId, liveData, liveLoading, live
       ((a.wins + a.ties / 2) / (a.wins + a.losses + a.ties || 1)) || b.pointsFor - a.pointsFor);
   const refreshed = liveFetchedAt ? new Date(liveFetchedAt).toLocaleString() : "Not refreshed in this session";
   return sectionHeading("SLEEPER · LIVE DATA", "Current matchup", "Weekly scores and season-to-date records, refreshed on demand. LLM-generated narrative is not enabled yet.") +
-    setup + error + storageNote +
+    setup + error +
     (liveError ? `<p class="coverage-note">Refresh failed. Showing the last successful Sleeper response from ${e(refreshed)}.</p>` : "") +
     `<div class="season-banner live-banner"><div><span class="eyebrow accent">${liveLoading ? "REFRESHING" :
       liveData.leagueStatus === "complete" ? "SEASON COMPLETE" : "CURRENT SEASON"}</span>
-      <h3>${e(liveData.leagueName)}</h3><p>${liveData.season} season · week ${week} of ${liveData.currentWeek} · refreshed ${e(refreshed)}</p></div>
+      <h3>${e(liveData.leagueName)}</h3><p>${liveData.season} season · week ${week} of ${liveData.currentWeek} · refreshed ${e(refreshed)}</p>
+      <p>Matched to the ${liveData.archiveSeason} archive using ${liveData.matchedOwners} known league members.</p></div>
       <span class="platform sleeper">SLEEPER</span></div>
     ${liveLoading ? '<p class="coverage-note" role="status">Refreshing current league data… Previous results remain visible.</p>' : ""}
     <div class="feature-controls live-controls"><label for="liveWeek">Scoring period
