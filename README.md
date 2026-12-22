@@ -25,14 +25,14 @@ and contacts Sleeper's read-only API when you open or refresh it or select a wee
   finals, podiums, and average final finish. Search by manager or historical team
   name. Expand a manager for title years, finals, best/worst finishes, verified
   Sleeper playoff record, and season results.
-- **Current matchup:** automatically discover the current Sleeper league from
-  the latest archived league and its known stable member IDs, then fetch current-
-  season records and scoring-period matchups. No league ID needs to be entered
-  or saved.
-  Scores can be incomplete or change while games are live; choose a current or
-  past week. This view does not generate an LLM narrative. In Standings, opt in
-  to include fetched current-season records and points as provisional totals;
-  completed-history views and archived data remain unchanged.
+- **Current matchup:** automatically discovers the current Sleeper league from
+  the latest archived league and its known stable member IDs. The checked-by-
+  default **Include current season** control applies the fetched season across
+  compatible tabs; uncheck it for archive-only views. The ID is never entered
+  or saved. Scores can be incomplete or change while games are live; choose a
+  current or past week. Live records, games, starter scores, and draft picks are
+  labeled provisional. Current starter points without verified provenance are
+  assigned to Unknown. The tab does not generate an LLM narrative.
 - **Champions:** champion, runner-up, and third place for every season.
 - **Seasons:** select a season and inspect final playoff standings.
 - **Records:** career wins, championships, season points, and season win rate.
@@ -107,9 +107,8 @@ integer-hundredth arithmetic.
   scored bye weeks; title-bracket scope excludes byes and placement games.
   Individual player scores are not changed by commissioner team-total overrides.
 - The checked-in historical archive ends in 2025. Current-season Sleeper data is
-  fetched separately and only enters the all-time standings when explicitly
-  enabled; no live data is written to the archive. Scoring and league format
-  changes are not normalized.
+  fetched separately and enters compatible views by default; no live data is
+  written to the archive. Scoring and league format changes are not normalized.
 
 Rivalry suggestions use a greedy selection: at least four meetings, closest
 win balance first, then most meetings; no manager appears twice. The suggestions

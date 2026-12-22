@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { discoverCurrentLeague, fetchCurrentSeason, provisionalHistoryRows } from "./sleeper-live.mjs";
+import { buildCurrentSeasonAnalytics, discoverCurrentLeague, fetchCurrentSeason, provisionalHistoryRows } from "./sleeper-live.mjs";
 import { renderCurrentMatchup } from "./current-matchup.mjs";
 
 function response(data) {
@@ -64,11 +64,50 @@ test("uses a selected past week and rejects a future week", async () => {
   await assert.rejects(fetchCurrentSeason("123", { week: 3, fetcher }), /Choose a week/);
 });
 
+test("fetches every scoring week, starter scores and current draft picks", async () => {
+  const { paths, rosters } = fixtures();
+  const entries = rosters.slice(0, 2).map((roster, index) => ({
+    roster_id: roster.roster_id, matchup_id: 1, points: index ? 100 : 120,
+    starters: [`player-${roster.roster_id}`], starters_points: [index ? 10 : 12],
+  }));
+  paths.set("/league/123/matchups/1", entries);
+  paths.set("/league/123/matchups/2", entries);
+  paths.set("/league/123/drafts", [{ draft_id: "draft-1", season: "2026", status: "complete", type: "snake" }]);
+  paths.set("/draft/draft-1/picks", [{ roster_id: "1", pick_no: 1, round: 1, player_id: "player-1",
+    metadata: { first_name: "Player", last_name: "One", position: "RB" }, is_keeper: false }]);
+  const current = await fetchCurrentSeason("123", { fetcher: mockFetch(paths).fetcher,
+    playerIndex: { "player-1": { full_name: "Player One", position: "RB" } } });
+  assert.deepEqual(current.weeks.map((entry) => entry.week), [1, 2]);
+  assert.equal(current.starters.length, 4);
+  assert.equal(current.starters[0].name, "Player One");
+  assert.equal(current.starters[0].points, 1200);
+  assert.equal(current.drafts[0].picks[0].team.rosterId, 1);
+  assert.equal(current.coverage.fetchedWeeks, 2);
+  assert.equal(current.coverage.picks, 1);
+});
+
 test("supports active Sleeper leagues in post-season status", async () => {
   const { paths, league } = fixtures();
   paths.set("/league/123", { ...league, status: "post_season" });
   const current = await fetchCurrentSeason("123", { fetcher: mockFetch(paths).fetcher });
   assert.equal(current.leagueStatus, "post_season");
+});
+
+test("does not mark a playoff matchup complete before Sleeper confirms its bracket winner", async () => {
+  const { paths, league } = fixtures([
+    { roster_id: 1, matchup_id: 1, points: 100 },
+    { roster_id: 2, matchup_id: 1, points: 90 },
+  ]);
+  paths.set("/league/123", { ...league, status: "post_season",
+    settings: { ...league.settings, last_scored_leg: 1, playoff_week_start: 1 } });
+  paths.set("/state/nfl", { league_season: "2026", season: "2026", week: 2, display_week: 2 });
+  paths.set("/league/123/winners_bracket", [{ r: 1, t1: 1, t2: 2, w: null, l: null }]);
+  paths.set("/league/123/losers_bracket", []);
+  const current = await fetchCurrentSeason("123", { week: 1, fetcher: mockFetch(paths).fetcher,
+    playerIndex: {} });
+  assert.equal(current.matchups[0].stage, "playoff");
+  assert.equal(current.matchups[0].leader, 1);
+  assert.equal(current.matchups[0].complete, false);
 });
 
 test("discovers the active league from latest archived owners and league-chain ID", async () => {
@@ -138,18 +177,52 @@ test("rejects malformed or oversized weekly matchups and preserves missing score
   assert.equal(current.matchups[0].leader, null);
 });
 
-test("provisional rows join stable Sleeper owners and leave final placement unknown", () => {
-  const current = { season: 2026, teams: [{ ownerId: "owner-1", managerName: "Renamed", name: "New team",
-    wins: 3, losses: 2, ties: 1, pointsFor: 800, pointsAgainst: 750 }] };
+test("provisional rows join stable Sleeper owners and retain unowned roster totals", () => {
+  const current = { leagueId: "league-2026", season: 2026, teams: [{ rosterId: 1, ownerId: "owner-1",
+    managerName: "Renamed", name: "New team", wins: 3, losses: 2, ties: 1, pointsFor: 800, pointsAgainst: 750 },
+  { rosterId: 2, ownerId: null, managerName: "Open Roster", name: "Open Team", wins: 1, losses: 4, ties: 0,
+    pointsFor: 500, pointsAgainst: 650 }] };
   const historical = [{ season: 2025, owner: { id: "sleeper:owner-1", name: "Prior name" },
     franchise: { id: "franchise:legacy", name: "Legacy franchise" } }];
-  const [row] = provisionalHistoryRows(current, historical);
+  const [row, unowned] = provisionalHistoryRows(current, historical);
   assert.equal(row.owner.id, "sleeper:owner-1");
   assert.equal(row.owner.name, "Renamed");
   assert.equal(row.franchise.id, "franchise:legacy");
   assert.equal(row.finalRank, null);
   assert.equal(row.provisional, true);
-  assert.deepEqual(provisionalHistoryRows({ ...current, teams: [{ ...current.teams[0], ownerId: null }] }, historical), []);
+  assert.equal(unowned.owner.id, "sleeper-roster:league-2026:2");
+  assert.equal(unowned.franchise.id, unowned.owner.id);
+  assert.equal(unowned.wins, 1);
+});
+
+test("provisional analytics include completed games, starters, drafts and unknown acquisition sources", () => {
+  const current = {
+    leagueId: "league-2026", season: 2026, regularWeeks: 1,
+    teams: [
+      { rosterId: 1, ownerId: "owner-1", managerName: "Owner 1", name: "Team 1", wins: 1, losses: 0,
+        ties: 0, pointsFor: 120, pointsAgainst: 100 },
+      { rosterId: 2, ownerId: "owner-2", managerName: "Owner 2", name: "Team 2", wins: 0, losses: 1,
+        ties: 0, pointsFor: 100, pointsAgainst: 120 },
+    ],
+    weeks: [{ week: 1, matchups: [{ week: 1, teams: [
+      { rosterId: 1, score: 120 }, { rosterId: 2, score: 100 },
+    ], bye: false, stage: "regular", complete: true, winner: 1 }] }],
+    starters: [{ week: 1, rosterId: 1, player: "p1", name: "Player One", position: "RB", points: 12000,
+      stage: "regular", provisional: true }],
+    drafts: [{ id: "draft-1", season: 2026, platform: "sleeper", provisional: true,
+      picks: [{ pick: 1, roster: 1, name: "Player One", position: "RB" }] }],
+    brackets: { winners: [], losers: [] },
+    coverage: { fetchedWeeks: 1, requestedWeeks: 2, missingWeeks: [2], picks: 1, transactions: 0,
+      missingStarterScores: 0 },
+  };
+  const result = buildCurrentSeasonAnalytics(current, []);
+  assert.equal(result.analytics.games.length, 1);
+  assert.equal(result.analytics.games[0].winner.owner.id, "sleeper:owner-1");
+  assert.equal(result.analytics.starters[0].team.owner.id, "sleeper:owner-1");
+  assert.equal(result.analytics.drafts[0].picks[0].team.owner.id, "sleeper:owner-1");
+  assert.equal(result.acquisitions[0].source, "unknown");
+  assert.equal(result.analytics.coverage[0].provisional, true);
+  assert.match(result.analytics.coverage[0].notes[0], /Missing weekly matchups/);
 });
 
 test("current matchup view escapes league data and labels failed refreshes as stale", () => {

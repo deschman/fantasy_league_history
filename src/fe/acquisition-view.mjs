@@ -55,9 +55,11 @@ function sourceBar(buckets, total) {
     ${Object.entries(buckets).map(([source, value]) => `<span class="source-${source}" style="width:${value / total * 100}%"></span>`).join("")}</div>`;
 }
 
-export function renderAcquisitions({ analytics, acquisitions, tradeGrades, rows, state, era, mode }) {
+export function renderAcquisitions({ analytics, acquisitions, tradeGrades, rows, state, era, mode, liveData, includeCurrent }) {
+  const liveSeasonText = includeCurrent && liveData ?
+    ` Current ${liveData.season} starter points are included as Unknown unless their acquisition source is verified.` : "";
   const heading = sectionHeading("HOW THE ROSTER WAS BUILT", "Points by acquisition",
-    "Follow the points from the draft room, the trade desk, and the waiver wire. ESPN 2018–2021 + Sleeper 2022–2025.");
+    `Follow the points from the draft room, the trade desk, and the waiver wire. ESPN 2018–2021 + Sleeper history.${liveSeasonText}`);
   if (!acquisitions) throw new Error("Acquisition data is not loaded");
   if (era === "espn" && state.acquisitionScope === "playoff") state.acquisitionScope = "regular";
   const scope = state.acquisitionScope ?? "regular";

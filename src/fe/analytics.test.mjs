@@ -4,6 +4,8 @@ import { readFile } from "node:fs/promises";
 import { parseCSV, buildHistory, aggregate } from "./history.mjs";
 import { buildAnalytics, selectGames, rivalries, suggestedRivalries, highlightGames, playerMVPs, playerPerformances, playoffResume } from "./analytics.mjs";
 import { renderFeature } from "./features.mjs";
+import { buildCurrentSeasonAnalytics } from "./sleeper-live.mjs";
+import { renderAcquisitions } from "./acquisition-view.mjs";
 
 const sources = await Promise.all(["espn", "sleeper"].map(async (platform) => {
   const [standings, crosswalk, matchups] = await Promise.all(["standings_all_seasons.csv", "crosswalk.csv", "matchups_all_seasons.csv"]
@@ -186,4 +188,61 @@ test("all feature views render for both eras and attribution modes without mutat
     }
   }
   assert.equal(JSON.stringify(analytics.drafts), before);
+});
+
+test("provisional current data flows into every compatible view with explicit coverage labels", () => {
+  const mappings = sources.find((source) => source.platform === "sleeper").crosswalk
+    .filter((row) => row.season === "2025").slice(0, 2);
+  const teams = mappings.map((mapping, index) => ({
+    rosterId: Number(mapping.roster_id), ownerId: mapping.owner_id, managerName: mapping.owner,
+    name: `Current Team ${index + 1}`, wins: index ? 0 : 1, losses: index ? 1 : 0, ties: 0,
+    pointsFor: index ? 100 : 120, pointsAgainst: index ? 120 : 100,
+  }));
+  const current = {
+    leagueId: "current-league", season: 2026, currentWeek: 2, regularWeeks: 1,
+    teams,
+    weeks: [{ week: 1, matchups: [{ week: 1, teams: teams.map((team, index) => ({
+      rosterId: team.rosterId, score: index ? 100 : 120,
+    })), bye: false, stage: "regular", complete: true, winner: teams[0].rosterId }] }],
+    starters: [{ week: 1, rosterId: teams[0].rosterId, player: "live-player", name: "Live Player",
+      position: "RB", points: 12000, stage: "regular", provisional: true }],
+    drafts: [{ id: "live-draft", type: "rookie", season: 2026, platform: "sleeper", status: "complete", provisional: true,
+      picks: [{ pick: 1, roster: teams[0].rosterId, name: "Live Player", position: "RB", round: 1 }] }],
+    brackets: { winners: [], losers: [] },
+    coverage: { fetchedWeeks: 1, requestedWeeks: 2, missingWeeks: [2], picks: 1, transactions: 0,
+      transactionWeeksFetched: 0, transactionWeeksRequested: 0, draftsAvailable: true,
+      bracketDataAvailable: false, playerMetadataAvailable: true, missingStarterScores: 0, starterScorePairs: 1 },
+  };
+  const live = buildCurrentSeasonAnalytics(current, history);
+  const combinedRows = [...history, ...live.historyRows];
+  const combinedAnalytics = {
+    ...analytics,
+    games: [...analytics.games, ...live.analytics.games],
+    starters: [...analytics.starters, ...live.analytics.starters],
+    drafts: [...analytics.drafts, ...live.analytics.drafts],
+    coverage: [...analytics.coverage, ...live.analytics.coverage],
+  };
+  const state = { scope: "regular", category: "score", rivalA: "", rivalB: "", game: "",
+    playerManager: "", position: "", minStarts: "1", playerSort: "points", draftSeason: "",
+    draftManager: "", draftQuery: "", acquisitionSeason: "", acquisitionManager: "", acquisitionScope: "regular" };
+  const context = { rows: combinedRows, analytics: combinedAnalytics, state, mode: "franchise", era: "all",
+    liveData: current, includeCurrent: true };
+
+  for (const view of ["rivalries", "highlights", "awards", "players", "drafts", "audit"]) {
+    const html = renderFeature(view, context);
+    assert.ok(html.includes('id="view-title"'), view);
+    assert.ok(html.includes("2026"), `${view} should identify the current season`);
+    assert.ok(!html.includes("undefined"), view);
+  }
+  const rosterBuilding = renderAcquisitions({ ...context, acquisitions: live.acquisitions, tradeGrades: null });
+  assert.match(rosterBuilding, /Unknown/);
+  assert.match(rosterBuilding, /2026 starter points are included as Unknown/);
+  assert.match(rosterBuilding, /120\.00/);
+  assert.equal(aggregate(combinedRows, "franchise").some((group) => group.seasons.some((row) => row.provisional)), true);
+});
+
+test("Include current season is checked by default in the shared toolbar", async () => {
+  const html = await readFile(new URL("../../index.html", import.meta.url), "utf8");
+  assert.match(html, /id="includeCurrent" type="checkbox" checked/);
+  assert.match(html, /Include current season/);
 });

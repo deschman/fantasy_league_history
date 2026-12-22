@@ -14,11 +14,13 @@ function scopeControl(scope) {
     ${option("playoff", "Verified title bracket", scope)}${option("all", "All recorded games incl. placement", scope)}</select></label>`;
 }
 function coverageNote(context) {
-  const { analytics, era } = context;
-  const coverage = analytics.coverage.filter((row) => era === "all" || row.platform === era);
+  const { analytics, era, liveData, includeCurrent } = context;
+  const coverage = analytics.coverage.filter((row) => !row.provisional && (era === "all" || row.platform === era));
+  const current = includeCurrent && liveData && era !== "espn" ?
+    ` Current ${liveData.season} season is provisional: ${liveData.coverage.fetchedWeeks}/${liveData.coverage.requestedWeeks} matchup weeks loaded; ${liveData.coverage.transactions} completed transactions and ${liveData.coverage.picks} draft picks loaded.` : "";
   return `<p class="coverage-note">Completed seasons only. ${coverage.map((row) =>
     `${row.season}: ${row.regularGames} regular games${row.platform === "sleeper" ? `, ${row.playoffGames} verified title-bracket games` :
-      "; postseason classification unavailable"}`).join(" · ")}. Placement games are not title-bracket wins.</p>`;
+      "; postseason classification unavailable"}`).join(" · ")}. Placement games are not title-bracket wins.${e(current)}</p>`;
 }
 function gameButton(game, text = "View matchup") {
   return `<button type="button" class="text-button" data-game="${e(game.id)}">${text}</button>`;
@@ -60,7 +62,7 @@ function rivalryView(context) {
   const series = selected ? `${aFirst ? selected.aWins : selected.bWins}–${aFirst ? selected.bWins : selected.aWins}–${selected.ties}` : "No meetings";
   const recommendations = suggestedRivalries(pairs);
   const compareButton = (pair, text) => `<button type="button" class="text-button" data-rival-a="${e(pair.a.id)}" data-rival-b="${e(pair.b.id)}">${text}</button>`;
-  return sectionHeading("SETTLE THE DEBATE", "Rivalries", "Every head-to-head result, with franchise and actual-owner attribution.") +
+  return sectionHeading("SETTLE THE DEBATE", "Rivalries", `Every completed head-to-head result, with franchise and actual-owner attribution.${context.includeCurrent ? ` Current ${context.liveData.season} season matchups are included provisionally.` : ""}`) +
     `<div class="feature-controls">${scopeControl(state.scope)}${managerSelect("rivalA", "Manager A", managers, a.id)}
     ${managerSelect("rivalB", "Manager B", managers.filter((manager) => manager.id !== a.id), b?.id)}</div>
     <div class="season-banner"><div><h3>${e(a.name)} vs ${e(b?.name ?? "—")}</h3>
@@ -91,7 +93,7 @@ function highlightsView(context) {
   const labels = { score: "Highest weekly scores", low: "Lowest weekly scores", blowout: "Biggest blowouts",
     close: "Closest finishes (non-ties)", total: "Highest combined scores" };
   const entries = highlightGames(games, state.category).slice(0, 10);
-  return sectionHeading("GAMES WE STILL TALK ABOUT", "Game highlights", "The nail-biters, the blowouts, and the scoreboard breakers.") +
+  return sectionHeading("GAMES WE STILL TALK ABOUT", "Game highlights", `The nail-biters, the blowouts, and the scoreboard breakers.${context.includeCurrent ? ` Completed ${context.liveData.season} games are included provisionally; unfinished games are omitted.` : ""}`) +
     `<div class="feature-controls">${scopeControl(state.scope)}<label>Record<select id="category">
     ${Object.entries(labels).map(([value, label]) => option(value, label, state.category)).join("")}</select></label></div>
     <p class="section-footnote">Top ten entries. Zero and negative scores are retained when recorded in a completed game. Ties in records use most recent season/week, then matchup ID. Scores use integer hundredths.</p>
@@ -135,7 +137,7 @@ function awardsView(context) {
   const curse = pairs.length ? award("The Kryptonite Award", "Longest undefeated series (minimum four meetings)", pairs,
     (pair) => pair.games.length, (pair) => `<p><strong>${e(pair.aWins ? pair.a.name : pair.b.name)}</strong> over
     ${e(pair.aWins ? pair.b.name : pair.a.name)} · ${pair.games.length}–0</p>`) : "";
-  return sectionHeading("THE LEAGUE AWARDS", "Bragging rights", "Lighthearted, data-driven awards. All co-holders are shown; regular-season games only.") +
+  return sectionHeading("THE LEAGUE AWARDS", "Bragging rights", `Lighthearted, data-driven awards. All co-holders are shown; regular-season games only.${context.includeCurrent ? ` Current-season records and completed weekly games are provisional; no title awards are inferred.` : ""}`) +
     `<div class="records-grid">${careerAwards}${weeklyAwards}${curse}</div>${coverageNote(context)}`;
 }
 
@@ -153,7 +155,7 @@ function playersView(context) {
   const performances = singleGame ? playerPerformances(starters, mode, state.playerManager, state.position) : [];
   const cutoff = performances[49]?.points ?? -Infinity;
   const leaders = performances.filter((entry, index) => index < 50 || entry.points === cutoff);
-  return sectionHeading("THE PLAYERS BEHIND THE POINTS", "Player MVPs", "Sleeper 2022–2025 only. Points count only when a player was actually started, not on the bench.") +
+  return sectionHeading("THE PLAYERS BEHIND THE POINTS", "Player MVPs", `Sleeper historical seasons${context.includeCurrent ? ` and provisional ${context.liveData.season} starter scores` : ""}. Points count only when a player was actually started, not on the bench.`) +
     `<div class="feature-controls">${scopeControl(state.scope)}
     ${managerSelect("playerManager", "Manager", managers, state.playerManager, true)}
     <label>Position<select id="position">${option("", "All positions", state.position)}${positions.map((position) => option(position, position, state.position)).join("")}</select></label>
@@ -187,7 +189,7 @@ function draftsView(context) {
   const managers = aggregate(rows.filter((row) => row.platform === "sleeper"), mode).sort((a, b) => a.name.localeCompare(b.name));
   if (state.draftManager && !managers.some((manager) => manager.id === state.draftManager)) state.draftManager = "";
   const query = state.draftQuery.toLowerCase();
-  return sectionHeading("BUILDING THE ROSTER", "Draft history", "Sleeper 2022–2025. Original picks, receiving rosters, and keeper flags; no inferred draft value.") +
+  return sectionHeading("BUILDING THE ROSTER", "Draft history", `Sleeper historical drafts${context.includeCurrent ? ` and ${context.liveData.season} current-season picks` : ""}. Original picks, receiving rosters, and keeper flags; no inferred draft value.`) +
     `<div class="feature-controls"><label>Season<select id="draftSeason">${seasons.map((season) => option(season, season, state.draftSeason)).join("")}</select></label>
     ${managerSelect("draftManager", "Manager", managers, state.draftManager, true)}
     <label>Player search<input id="draftQuery" type="search" value="${e(state.draftQuery)}" placeholder="Search a drafted player"></label></div>
@@ -205,14 +207,16 @@ function draftsView(context) {
 }
 
 function auditView(context) {
-  const { analytics, era } = context;
+  const { analytics, era, liveData, includeCurrent } = context;
+  const coverage = analytics.coverage.filter((row) => era === "all" || row.platform === era);
   return sectionHeading("SHOW YOUR WORK", "Data coverage", "Verified coverage and source discrepancies, so missing data never masquerades as zero.") +
-    `<div class="table-scroll"><table><caption class="sr-only">Historical data coverage</caption><thead><tr><th>Season</th><th>Platform</th>
-    <th>Regular games</th><th>Title games</th><th>Player MVP starter rows</th><th>Draft picks</th></tr></thead><tbody>
-    ${analytics.coverage.filter((row) => era === "all" || row.platform === era).map((row) => `<tr><td>${row.season}</td><td>${row.platform.toUpperCase()}</td>
+    `<div class="table-scroll"><table><caption class="sr-only">Historical and current-season data coverage</caption><thead><tr><th>Season</th><th>Platform</th>
+    <th>Regular games</th><th>Title / bracket games</th><th>Player MVP starter rows</th><th>Draft picks</th></tr></thead><tbody>
+    ${coverage.map((row) => `<tr><td>${row.season}${row.provisional ? " · PROVISIONAL" : ""}</td><td>${row.platform.toUpperCase()}</td>
     <td>${row.regularGames}</td><td>${row.platform === "sleeper" ? row.playoffGames : "Not classified"}</td>
     <td>${row.platform === "sleeper" ? analytics.starters.filter((entry) => entry.season === row.season).length : "Unavailable"}</td>
     <td>${row.platform === "sleeper" ? analytics.drafts.filter((entry) => entry.season === row.season).reduce((sum, draft) => sum + draft.picks.length, 0) : "Unavailable"}</td></tr>`).join("")}</tbody></table></div>
+    ${includeCurrent && liveData && era !== "espn" ? `<p class="coverage-note"><strong>${liveData.season} live coverage:</strong> ${liveData.coverage.fetchedWeeks}/${liveData.coverage.requestedWeeks} weeks loaded; ${liveData.coverage.starterScorePairs} starter score rows; ${liveData.coverage.draftsAvailable ? `${liveData.coverage.picks} draft picks` : "draft data unavailable"}; ${liveData.coverage.transactionWeeksFetched}/${liveData.coverage.transactionWeeksRequested} transaction periods loaded (${liveData.coverage.transactions} completed transactions); player metadata ${liveData.coverage.playerMetadataAvailable ? "available" : "unavailable"}; playoff bracket ${liveData.coverage.bracketDataAvailable ? "available" : "unavailable"}. Missing weeks: ${liveData.coverage.missingWeeks.join(", ") || "none"}. This season is not complete and does not have a final champion or placement.</p>` : ""}
     <h3>Validation and limitations</h3><ul class="audit-notes"><li>Every regular-season team record reconciles with the weekly games. ESPN 2016–2021 weekly points also reconcile exactly.</li>
     <li>Sleeper title wins use bracket winners, including any official tiebreaker. Byes and placement/consolation games do not count as title wins. Bracket classification currently covers 2022–2025 only.</li>
     <li>ESPN postseason rows are excluded: the CSV does not distinguish byes, multi-week rounds, and placement games. Finish alone cannot prove wins or byes. ESPN playoff wins/appearances are unknown, not zero.</li>

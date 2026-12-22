@@ -88,6 +88,31 @@ function currentScoringWeek(league, nflState, season) {
   return stateSeason === season ? stateWeek ?? leagueWeek ?? 1 : leagueWeek ?? stateWeek ?? 1;
 }
 
+function rosterPair(first, second) {
+  return [first, second].sort((a, b) => a - b).join(":");
+}
+
+function bracketMetadata(league, winners, losers) {
+  const playoffStart = positiveInteger(league.settings?.playoff_week_start);
+  const start = playoffStart ?? Number.MAX_SAFE_INTEGER;
+  const games = new Map();
+  const playoffRosters = new Set();
+  for (const [entries, stage] of [[winners, "playoff"], [losers, "placement"]]) {
+    if (!Array.isArray(entries)) continue;
+    for (const entry of entries) {
+      const first = positiveInteger(entry.t1);
+      const second = positiveInteger(entry.t2);
+      if (!first || !second) continue;
+      playoffRosters.add(first);
+      playoffRosters.add(second);
+      const week = start + Number(entry.r || 1) - 1;
+      const key = `${week}:${rosterPair(first, second)}`;
+      games.set(key, { stage, winner: positiveInteger(entry.w) });
+    }
+  }
+  return { playoffStart: start, games, playoffRosters };
+}
+
 function normalizeTeam(roster, users, leagueId, season) {
   const rosterId = positiveInteger(roster.roster_id);
   if (!rosterId) throw new Error("Sleeper returned a roster without a valid ID.");
@@ -108,7 +133,7 @@ function normalizeTeam(roster, users, leagueId, season) {
   };
 }
 
-function normalizeMatchups(entries, teams, week) {
+function normalizeMatchups(entries, teams, week, { currentWeek, leagueStatus, regularWeeks, brackets } = {}) {
   if (!Array.isArray(entries)) throw new Error(`Sleeper returned invalid matchups for week ${week}.`);
   const seenRosters = new Set();
   const paired = new Map();
@@ -140,12 +165,78 @@ function normalizeMatchups(entries, teams, week) {
     const [home, away] = [...matchupTeams].sort((a, b) => a.rosterId - b.rosterId);
     const leader = home.score === null || away.score === null || home.score === away.score ? null :
       home.score > away.score ? home.rosterId : away.rosterId;
-    return { id: `matchup:${id}`, week, teams: [home, away], bye: false, leader };
+    const bracket = brackets?.games.get(`${week}:${rosterPair(home.rosterId, away.rosterId)}`);
+    const stage = week < (brackets?.playoffStart ?? Infinity) ? "regular" : bracket?.stage ?? "placement";
+    const scoreComplete = leagueStatus === "complete" || week < currentWeek || Boolean(bracket?.winner);
+    const complete = scoreComplete && (stage !== "playoff" || Boolean(bracket?.winner));
+    const winner = bracket?.winner ?? (complete && stage !== "playoff" && leader !== null ? leader : null);
+    return { id: `matchup:${id}`, week, teams: [home, away], bye: false, leader, stage, complete, winner,
+      regularWeeks, bracketKnown: Boolean(bracket) };
   });
   return [...matchups, ...byes].sort((a, b) => a.teams[0].rosterId - b.teams[0].rosterId);
 }
 
-export async function fetchCurrentSeason(leagueId, { week, fetcher = fetch } = {}) {
+function starterRows(entries, playerIndex, week, leagueStatus, currentWeek, brackets) {
+  const starters = [];
+  let scorePairs = 0;
+  let missingScores = 0;
+  if (!Array.isArray(entries)) return { starters, scorePairs, missingScores, available: false };
+  for (const entry of entries) {
+    const players = entry.starters;
+    const scores = entry.starters_points;
+    if (!Array.isArray(players) || !Array.isArray(scores) || players.length !== scores.length) {
+      missingScores++;
+      continue;
+    }
+    for (let index = 0; index < players.length; index++) {
+      const player = String(players[index] ?? "");
+      if (!player || player === "0") continue;
+      const value = scores[index] === null || scores[index] === undefined || scores[index] === "" ? null : Number(scores[index]);
+      if (value === null || !Number.isFinite(value)) {
+        missingScores++;
+        continue;
+      }
+      scorePairs++;
+      const metadata = playerIndex?.[player] ?? {};
+      const stage = week < (brackets?.playoffStart ?? Infinity) ? "regular" :
+        brackets?.playoffRosters.has(Number(entry.roster_id)) ? "playoff" : "placement";
+      starters.push({
+        week,
+        rosterId: Number(entry.roster_id),
+        player,
+        name: metadata.full_name || [metadata.first_name, metadata.last_name].filter(Boolean).join(" ") || `Player ${player}`,
+        position: metadata.position || "Unknown",
+        points: Math.round(value * 100),
+        stage,
+        complete: leagueStatus === "complete" || week < currentWeek,
+        provisional: leagueStatus !== "complete" || week === currentWeek,
+      });
+    }
+  }
+  return { starters, scorePairs, missingScores, available: entries.some((entry) => Array.isArray(entry.starters_points)) };
+}
+
+function normalizeDrafts(drafts, picksByDraft, teams) {
+  if (!Array.isArray(drafts)) return [];
+  return drafts.map((draft, index) => {
+    const picks = picksByDraft[index];
+    const normalizedPicks = (Array.isArray(picks) ? picks : []).flatMap((pick) => {
+      const rosterId = positiveInteger(pick.roster_id);
+      const team = teams.get(rosterId);
+      const metadata = pick.metadata ?? {};
+      const name = [metadata.first_name, metadata.last_name].filter(Boolean).join(" ") ||
+        (pick.player_id ? `Player ${pick.player_id}` : "Unknown player");
+      const position = metadata.position || "Unknown";
+      if (!team || !Number.isInteger(Number(pick.pick_no)) || !Number.isInteger(Number(pick.round))) return [];
+      return [{ pick: Number(pick.pick_no), round: Number(pick.round), roster: rosterId,
+        player: String(pick.player_id ?? ""), name, position, keeper: Boolean(pick.is_keeper), team }];
+    });
+    return { id: String(draft.draft_id), type: draft.type || "draft", status: draft.status || "unknown",
+      season: Number(draft.season), platform: "sleeper", provisional: draft.status !== "complete", picks: normalizedPicks };
+  });
+}
+
+export async function fetchCurrentSeason(leagueId, { week, fetcher = fetch, playerIndex } = {}) {
   const id = String(leagueId ?? "").trim();
   if (!/^\d+$/.test(id)) throw new Error("Enter a numeric Sleeper league ID.");
   const [league, rosterData, userData, nflState] = await Promise.all([
@@ -175,8 +266,59 @@ export async function fetchCurrentSeason(leagueId, { week, fetcher = fetch } = {
     teams.set(team.rosterId, team);
   }
   if (!teams.size) throw new Error("Sleeper returned no league rosters.");
-  const entries = await fetchJSON(`league/${encodeURIComponent(id)}/matchups/${selectedWeek}`, fetcher);
-  const matchups = normalizeMatchups(entries, teams, selectedWeek);
+  const firstWeek = positiveInteger(league.settings?.start_week) ?? 1;
+  const regularWeeks = Math.max(0, (positiveInteger(league.settings?.playoff_week_start) ?? currentWeek + 1) - 1);
+  const playoffReady = league.status === "post_season" || league.status === "complete" || currentWeek > regularWeeks;
+  const transactionWeeks = Array.from({ length: Math.min(currentWeek, 22) + 1 }, (_, index) => index);
+  const optionalRequests = [
+    league.settings?.playoff_week_start && playoffReady ? fetchJSON(`league/${encodeURIComponent(id)}/winners_bracket`, fetcher) : Promise.resolve([]),
+    league.settings?.playoff_week_start && playoffReady ? fetchJSON(`league/${encodeURIComponent(id)}/losers_bracket`, fetcher) : Promise.resolve([]),
+    fetchJSON(`league/${encodeURIComponent(id)}/drafts`, fetcher),
+    playerIndex ? Promise.resolve(playerIndex) : fetchJSON("players/nfl?active=true", fetcher),
+    ...transactionWeeks.map((transactionWeek) => fetchJSON(`league/${encodeURIComponent(id)}/transactions/${transactionWeek}`, fetcher)),
+  ];
+  const firstMatchupWeek = Math.min(firstWeek, selectedWeek);
+  const weekNumbers = Array.from({ length: currentWeek - firstMatchupWeek + 1 }, (_, index) => firstMatchupWeek + index);
+  const [weekResults, optionalResults] = await Promise.all([
+    Promise.allSettled(weekNumbers.map((matchupWeek) =>
+      fetchJSON(`league/${encodeURIComponent(id)}/matchups/${matchupWeek}`, fetcher))),
+    Promise.allSettled(optionalRequests),
+  ]);
+  const getOptional = (index, fallback) => optionalResults[index]?.status === "fulfilled" ? optionalResults[index].value : fallback;
+  const winners = getOptional(0, []);
+  const losers = getOptional(1, []);
+  const rawDrafts = getOptional(2, []);
+  const fetchedPlayerIndex = getOptional(3, playerIndex ?? {});
+  const brackets = bracketMetadata(league, winners, losers);
+  const weeks = [];
+  const missingWeeks = [];
+  const starterData = [];
+  for (let index = 0; index < weekNumbers.length; index++) {
+    const matchupWeek = weekNumbers[index];
+    const result = weekResults[index];
+    if (result.status !== "fulfilled" || !Array.isArray(result.value) || !result.value.length) {
+      missingWeeks.push(matchupWeek);
+      continue;
+    }
+    const normalized = normalizeMatchups(result.value, teams, matchupWeek, {
+      currentWeek, leagueStatus: league.status, regularWeeks, brackets,
+    });
+    const starters = starterRows(result.value, fetchedPlayerIndex, matchupWeek, league.status, currentWeek, brackets);
+    starterData.push(...starters.starters);
+    weeks.push({ week: matchupWeek, matchups: normalized, starterScoresAvailable: starters.available,
+      starterScorePairs: starters.scorePairs, missingStarterScores: starters.missingScores });
+  }
+  const draftMetadata = Array.isArray(rawDrafts) ? rawDrafts : [];
+  const pickRequests = await Promise.allSettled(draftMetadata.map((draft) =>
+    draft.draft_id ? fetchJSON(`draft/${encodeURIComponent(draft.draft_id)}/picks`, fetcher) : Promise.resolve([])));
+  const drafts = normalizeDrafts(draftMetadata, pickRequests.map((result) =>
+    result.status === "fulfilled" && Array.isArray(result.value) ? result.value : []), teams);
+  const transactionResults = optionalResults.slice(4);
+  const transactions = transactionResults.flatMap((result) =>
+    result.status === "fulfilled" && Array.isArray(result.value) ? result.value : [])
+    .filter((entry) => entry.status === "complete");
+  const weekIndex = weeks.findIndex((entry) => entry.week === selectedWeek);
+  const matchups = weekIndex >= 0 ? weeks[weekIndex].matchups : [];
   return {
     leagueId: id,
     leagueName: league.name || "Sleeper league",
@@ -184,14 +326,39 @@ export async function fetchCurrentSeason(leagueId, { week, fetcher = fetch } = {
     season,
     currentWeek,
     week: selectedWeek,
+    regularWeeks,
     teams: [...teams.values()].sort((a, b) => a.rosterId - b.rosterId),
     matchups,
+    weeks,
+    starters: starterData,
+    drafts,
+    brackets: { winners: Array.isArray(winners) ? winners : [], losers: Array.isArray(losers) ? losers : [] },
+    transactions,
+    playerIndex: fetchedPlayerIndex && typeof fetchedPlayerIndex === "object" ? fetchedPlayerIndex : {},
+    coverage: {
+      requestedWeeks: weekNumbers.length,
+      fetchedWeeks: weeks.length,
+      missingWeeks,
+      starterScoresAvailable: weeks.filter((entry) => entry.starterScoresAvailable).length,
+      starterScorePairs: weeks.reduce((sum, entry) => sum + entry.starterScorePairs, 0),
+      missingStarterScores: weeks.reduce((sum, entry) => sum + entry.missingStarterScores, 0),
+      draftCount: drafts.length,
+      picks: drafts.reduce((sum, draft) => sum + draft.picks.length, 0),
+      transactions: transactions.length,
+      transactionWeeksRequested: transactionWeeks.length,
+      transactionWeeksFetched: transactionResults.filter((result) => result.status === "fulfilled").length,
+      draftsAvailable: optionalResults[2]?.status === "fulfilled",
+      bracketDataAvailable: optionalResults[0]?.status === "fulfilled" && optionalResults[1]?.status === "fulfilled",
+      playerMetadataAvailable: optionalResults[3]?.status === "fulfilled" &&
+        Boolean(fetchedPlayerIndex && typeof fetchedPlayerIndex === "object" && Object.keys(fetchedPlayerIndex).length),
+    },
   };
 }
 
 export function provisionalHistoryRows(current, historicalRows) {
-  return current.teams.filter((team) => team.ownerId).map((team) => {
-    const owner = { id: `sleeper:${team.ownerId}`, name: team.managerName };
+  return current.teams.map((team) => {
+    const owner = team.ownerId ? { id: `sleeper:${team.ownerId}`, name: team.managerName } :
+      { id: `sleeper-roster:${current.leagueId}:${team.rosterId}`, name: team.managerName };
     const latest = historicalRows.filter((row) => row.owner.id === owner.id)
       .sort((a, b) => b.season - a.season)[0];
     return {
@@ -210,4 +377,70 @@ export function provisionalHistoryRows(current, historicalRows) {
       provisional: true,
     };
   });
+}
+
+export function buildCurrentSeasonAnalytics(current, historicalRows) {
+  const historyRows = provisionalHistoryRows(current, historicalRows);
+  const teamByRoster = new Map(current.teams.map((team) => [team.rosterId,
+    historyRows.find((row) => row.owner.id === (team.ownerId ? `sleeper:${team.ownerId}` :
+      `sleeper-roster:${current.leagueId}:${team.rosterId}`))]));
+  const games = [];
+  let incompleteGames = 0;
+  for (const week of current.weeks) {
+    for (const matchup of week.matchups) {
+      if (matchup.bye || matchup.teams.length !== 2) continue;
+      const [home, away] = matchup.teams;
+      if (!matchup.complete || home.score === null || away.score === null) {
+        incompleteGames++;
+        continue;
+      }
+      const homeTeam = teamByRoster.get(home.rosterId);
+      const awayTeam = teamByRoster.get(away.rosterId);
+      if (!homeTeam || !awayTeam) continue;
+      const homeScore = Math.round(home.score * 100);
+      const awayScore = Math.round(away.score * 100);
+      const winner = matchup.winner === null ? null : teamByRoster.get(matchup.winner) ?? null;
+      games.push({
+        id: `sleeper:${current.season}:${week.week}:${[home.rosterId, away.rosterId].sort((a, b) => a - b).join(":")}`,
+        season: current.season, week: week.week, platform: "sleeper", home: homeTeam, away: awayTeam,
+        homeScore, awayScore, stage: matchup.stage, winner,
+        margin: Math.abs(homeScore - awayScore), total: homeScore + awayScore,
+        complete: true, provisional: true,
+      });
+    }
+  }
+  const starters = current.starters.flatMap((start) => {
+    const team = teamByRoster.get(start.rosterId);
+    return team ? [{ ...start, season: current.season, platform: "sleeper", team }] : [];
+  });
+  const drafts = current.drafts.map((draft) => ({
+    ...draft,
+    picks: draft.picks.flatMap((pick) => {
+      const team = teamByRoster.get(pick.roster);
+      return team ? [{ ...pick, team, provisional: true }] : [];
+    }),
+  }));
+  const playoffTeams = [...new Set(current.brackets.winners.flatMap((match) =>
+    [positiveInteger(match.t1), positiveInteger(match.t2)].filter(Boolean)))].flatMap((rosterId) => {
+    const team = teamByRoster.get(rosterId);
+    return team ? [team] : [];
+  });
+  return {
+    historyRows,
+    analytics: {
+      games, starters, drafts,
+      coverage: [{
+        season: current.season, platform: "sleeper", provisional: true,
+        regularWeeks: current.regularWeeks,
+        regularGames: games.filter((game) => game.stage === "regular").length,
+        playoffGames: games.filter((game) => game.stage === "playoff").length,
+        excluded: incompleteGames,
+        notes: [...(current.coverage.missingWeeks.length ? [`Missing weekly matchups for weeks ${current.coverage.missingWeeks.join(", ")}.`] : []),
+          ...(incompleteGames ? [`${incompleteGames} incomplete or live matchups excluded from completed-game aggregates.`] : []),
+          ...(current.coverage.missingStarterScores ? [`${current.coverage.missingStarterScores} missing starter scores excluded.`] : [])],
+        playoffTeams,
+      }],
+    },
+    acquisitions: starters.map((start) => ({ ...start, source: "unknown", reason: "untraced", event: null })),
+  };
 }
