@@ -208,6 +208,34 @@ footer span { letter-spacing: 0; }
 .feature-controls { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 23px; }
 .feature-controls label { display: flex; flex-direction: column; gap: 7px; color: var(--muted); font-size: 11px; max-width: 100%; }
 .feature-controls select, .feature-controls input { min-height: 40px; }
+.live-config { display: flex; align-items: flex-end; gap: 12px; max-width: 620px; margin: 20px 0 8px; }
+.live-config label { flex: 1; display: flex; flex-direction: column; gap: 7px; color: var(--muted); font-size: 11px; }
+.live-config input { min-height: 42px; }
+.primary-button { min-height: 42px; padding: 0 16px; border: 1px solid #6de5c366; border-radius: 8px; background: #6de5c319; color: var(--accent); font-size: 11px; font-weight: 700; }
+.primary-button:disabled { opacity: .6; cursor: wait; }
+.live-error { border: 1px solid #e8887f; border-radius: 8px; background: #e8887f10; color: #ffc0b8; padding: 12px 15px; font-size: 12px; line-height: 1.6; }
+.live-banner { margin-top: 20px; }
+.live-banner .platform { align-self: flex-start; }
+.live-controls { align-items: flex-end; }
+.live-controls .section-footnote { margin: 0 0 8px; }
+.live-matchups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.live-matchup { min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: #111a29; padding: 8px 17px 14px; }
+.live-matchup .card-top { padding: 10px 0 0; }
+.live-status, .live-table-title span { color: var(--muted); font-size: 8px; font-weight: 750; letter-spacing: 1px; }
+.live-matchup .scoreboard { margin: 12px 0; }
+.live-matchup .scoreboard h3 { margin-bottom: 5px; }
+.live-matchup .scoreboard p { min-height: 15px; color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
+.live-matchup .scoreboard strong { font-size: 27px; }
+.live-matchup .scoreboard small { display: block; margin-top: 6px; color: var(--muted); font-size: 9px; }
+.live-matchup .single-team { grid-template-columns: minmax(0, 1fr); }
+.live-matchup .single-team > div { max-width: 260px; margin: auto; }
+.live-result { min-height: 18px; margin: 8px 0 0; color: var(--muted); font-size: 10px; text-align: center; }
+.live-table-title { display: flex; align-items: center; gap: 9px; margin: 28px 0 7px; font-size: 16px; }
+.live-table-title span { border: 1px solid #e8c67655; border-radius: 4px; padding: 4px 6px; color: #e8c676; }
+.provisional-toggle { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin: 0 0 20px; color: #dce5f3; font-size: 11px; }
+.provisional-toggle input { width: auto; accent-color: var(--accent); }
+.provisional-toggle small { flex-basis: 100%; margin-left: 24px; color: var(--muted); font-size: 10px; line-height: 1.6; }
+.provisional-toggle input:disabled { cursor: not-allowed; }
 .coverage-note { border-left: 2px solid #6de5c366; padding: 12px 15px; background: #101927; color: var(--muted); font-size: 11px; line-height: 1.8; margin: 22px 0; }
 .text-button { border: 0; background: transparent; color: var(--accent); padding: 8px 0; font-size: 11px; text-align: left; text-decoration: underline; text-underline-offset: 3px; white-space: normal; min-height: 36px; }
 .rivalry-matrix th { min-width: 100px; }
@@ -329,4 +357,10 @@ footer span { letter-spacing: 0; }
   .scoreboard strong { font-size: 24px; }
   .game-detail .eyebrow { font-size: 8px; line-height: 1.8; }
   .season-banner .record-value { font-size: 20px; }
+  .live-config { align-items: stretch; flex-direction: column; }
+  .live-config .primary-button { width: 100%; }
+  .live-matchups { grid-template-columns: minmax(0, 1fr); }
+  .live-matchup { padding-right: 12px; padding-left: 12px; }
+  .live-controls { align-items: stretch; }
+  .live-controls .section-footnote { margin: 0; }
 }

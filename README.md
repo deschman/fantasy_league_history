@@ -14,8 +14,10 @@ python3 -m http.server 8000 --bind 127.0.0.1
 Open <http://127.0.0.1:8000>. HTTP is required for loading CSVs; opening
 `index.html` directly from the filesystem will not work.
 
-There are no frontend dependencies, build steps, external fonts, backend, or
-live API requests. The page uses native browser JavaScript modules and fetch.
+There are no frontend dependencies, build steps, external fonts, or backend.
+The page uses native browser JavaScript modules and fetch. Historical data is
+loaded from the checked-in archive; the Current matchup view contacts Sleeper's
+read-only API only when you submit a league ID or change its selected week.
 
 ## Views
 
@@ -23,6 +25,12 @@ live API requests. The page uses native browser JavaScript modules and fetch.
   finals, podiums, and average final finish. Search by manager or historical team
   name. Expand a manager for title years, finals, best/worst finishes, verified
   Sleeper playoff record, and season results.
+- **Current matchup:** enter a Sleeper league ID to fetch current-season records
+  and scoring-period matchups on demand. The ID is saved in this browser only.
+  Scores can be incomplete or change while games are live; choose a current or
+  past week. This view does not generate an LLM narrative. In Standings, opt in
+  to include fetched current-season records and points as provisional totals;
+  completed-history views and archived data remain unchanged.
 - **Champions:** champion, runner-up, and third place for every season.
 - **Seasons:** select a season and inspect final playoff standings.
 - **Records:** career wins, championships, season points, and season win rate.
@@ -47,7 +55,8 @@ live API requests. The page uses native browser JavaScript modules and fetch.
   inspect each start's acquisition event. Team-total adjustments and standings
   discrepancies are separate from the starter-point denominator.
 - **Data coverage:** season coverage, validation checks, and source caveats.
-- Filter every view to ESPN, Sleeper, or both. Franchise history is the default;
+- Filter historical views to ESPN, Sleeper, or both. The Current matchup view
+  always uses the configured Sleeper league. Franchise history is the default;
   switch to actual owners to exclude inherited seasons from the successor.
 
 This is an independent visual interpretation, not a pixel-perfect copy of
@@ -95,7 +104,10 @@ integer-hundredth arithmetic.
   Player rankings default to regular-season starts. All-game scope includes
   scored bye weeks; title-bracket scope excludes byes and placement games.
   Individual player scores are not changed by commissioner team-total overrides.
-- **No 2026 data** is used. Scoring and league format changes are not normalized.
+- The checked-in historical archive ends in 2025. Current-season Sleeper data is
+  fetched separately and only enters the all-time standings when explicitly
+  enabled; no live data is written to the archive. Scoring and league format
+  changes are not normalized.
 
 Rivalry suggestions use a greedy selection: at least four meetings, closest
 win balance first, then most meetings; no manager appears twice. The suggestions
@@ -260,7 +272,7 @@ python3 -m unittest discover -s scripts -p 'test_*.py'
 ```
 
 These tests use the actual CSVs to check identity joins, inheritance, all ten
-podiums, sorting, and CSV edge cases. Franchise counts follow the crosswalk
+podiums, sorting, CSV edge cases, and mocked Sleeper live payloads. Franchise counts follow the crosswalk
 mappings rather than a fixed count; inheritance regression tests verify that
 adding a successor preserves actual-owner results and combines franchise totals.
 Analytics tests reconcile weekly records, verify title/placement separation,
@@ -279,7 +291,9 @@ Do not select `src/fe/` as the deployment root.
 
 **Publishing makes the included CSV data public.** Review the usernames and
 historical real names in `data/` before publishing. Do not publish your local
-virtual environment or scripts containing private credentials. The included
+virtual environment or scripts containing private credentials. Live Sleeper
+calls are read-only and use no credentials; the configured league ID is stored
+in browser local storage and is not included in the Pages artifact. The included
 `.gitignore` excludes `.env` files containing local ESPN authentication cookies.
 The ESPN exporter reads them from the project-root `.env` or environment variables;
 see [credential setup](scripts/README.md#espn-credentials). Never force-add `.env`. Scripts,

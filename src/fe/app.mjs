@@ -4,18 +4,29 @@ import { renderFeature } from "./features.mjs";
 import { attachAcquisitions, attachESPN } from "./acquisitions.mjs";
 import { renderAcquisitions } from "./acquisition-view.mjs";
 import { buildTradeGrades } from "./acquisition-grades.mjs";
+import { fetchCurrentSeason, provisionalHistoryRows } from "./sleeper-live.mjs";
+import { renderCurrentMatchup } from "./current-matchup.mjs";
 import { escapeHTML, number, percent, record, ordinal, sectionHeading } from "./ui.mjs";
 
 const $ = (selector) => document.querySelector(selector);
-const state = { view: new URLSearchParams(location.search).get("view") === "acquisitions" ? "acquisitions" : "standings",
+const queryView = new URLSearchParams(location.search).get("view");
+const state = { view: ["acquisitions", "current-matchup"].includes(queryView) ? queryView : "standings",
   era: "all", mode: "franchise", metric: "wins", search: "", season: null,
   scope: "regular", category: "score", rivalA: "", rivalB: "", game: "", playerManager: "", position: "",
   minStarts: "1", playerSort: "points", draftSeason: "", draftManager: "", draftQuery: "",
-  acquisitionSeason: "", acquisitionManager: "", acquisitionScope: "regular" };
+  acquisitionSeason: "", acquisitionManager: "", acquisitionScope: "regular",
+  liveLeagueId: "", liveData: null, liveLoading: false, liveError: "", liveWeek: "", liveFetchedAt: "",
+  liveStorageNote: "", includeCurrent: false };
 let history = [];
 let analytics;
 let acquisitions;
 let tradeGrades;
+
+try {
+  state.liveLeagueId = localStorage.getItem("fantasy-league-history.sleeper-league-id") || "";
+} catch {
+  state.liveStorageNote = "Browser storage is unavailable; your league ID will not persist after this visit.";
+}
 
 function avatar(name, large = false) {
   let hash = 0;
@@ -40,6 +51,12 @@ function renderOverview(rows) {
   ].map(([label, value, note]) => `<div class="overview-stat"><span class="eyebrow">${label}</span><strong>${value}</strong><span>${note}</span></div>`).join("");
 }
 
+function standingsRows(rows) {
+  if (!state.includeCurrent || !state.liveData || state.era === "espn" ||
+      rows.some((row) => row.platform === "sleeper" && row.season === state.liveData.season)) return rows;
+  return [...rows, ...provisionalHistoryRows(state.liveData, history)];
+}
+
 function seasonTable(rows, showSeason = true) {
   return `<div class="table-scroll"><table class="season-table"><caption class="sr-only">Season results</caption><thead><tr>
     <th>${showSeason ? "Season" : "Finish"}</th><th>Team</th><th>Record</th><th>PF</th><th>PA</th><th>${showSeason ? "Finish" : "Reg. rank"}</th>
@@ -50,7 +67,8 @@ function seasonTable(rows, showSeason = true) {
 }
 
 function renderStandings(rows) {
-  const groups = sortStandings(aggregate(rows, state.mode), state.metric);
+  const rowsWithCurrent = standingsRows(rows);
+  const groups = sortStandings(aggregate(rowsWithCurrent, state.mode), state.metric);
   const filtered = groups.filter((group) => `${group.name} ${group.seasons.map((row) => row.team).join(" ")}`.toLowerCase().includes(state.search.toLowerCase()));
   const labels = { wins: "Wins", winPercentage: "Win %", pointsFor: "Points for", pointsAgainst: "Points against",
     titles: "Titles", finals: "Finals", podiums: "Podiums", averageFinish: "Avg. finish" };
@@ -58,10 +76,16 @@ function renderStandings(rows) {
     state.metric === "averageFinish" ? (group.averageFinish === null ? "—" : number(group.averageFinish, 1)) :
       number(group[state.metric], ["pointsFor", "pointsAgainst"].includes(state.metric) ? 2 : 0);
   const maxWins = Math.max(...groups.map((group) => group.wins), 1);
+  const currentLabel = state.liveData && state.era !== "espn" ?
+    `${state.liveData.season} provisional totals can be included; final placements remain unknown.` :
+    "Fetch a current Sleeper season from the Current Matchup tab to enable this option.";
   return sectionHeading("THE LONG GAME", "All-time standings", "A decade of receipts. Tap a manager to explore their seasons.") +
     `<div class="standings-controls"><label class="search-label"><span class="sr-only">Search managers or teams</span>
       <input id="search" type="search" placeholder="Search managers or teams" value="${escapeHTML(state.search)}"></label>
       <label class="sort-label">Rank by <select id="metric">${Object.entries(labels).map(([key, label]) => `<option value="${key}" ${state.metric === key ? "selected" : ""}>${label}</option>`).join("")}</select></label></div>
+    <label class="provisional-toggle"><input id="includeCurrent" type="checkbox" ${state.includeCurrent ? "checked" : ""}
+      ${!state.liveData || state.era === "espn" ? "disabled" : ""}> Include current season in all-time standings
+      <small>${currentLabel}</small></label>
     <div class="list-heading"><span>RANK / MANAGER</span><span>${labels[state.metric].toUpperCase()}</span></div>
     <div class="standings-list">${filtered.length ? filtered.map((group) => {
       const rank = groups.findIndex((entry) => entry.id === group.id) + 1;
@@ -136,11 +160,12 @@ function renderRecords(rows) {
 
 function render() {
   const rows = history.filter((row) => state.era === "all" || row.platform === state.era);
-  renderOverview(rows);
+  renderOverview(state.view === "standings" ? standingsRows(rows) : rows);
   const renderers = { standings: renderStandings, champions: renderChampions, seasons: renderSeasons, records: renderRecords };
   const context = { rows, analytics, acquisitions, tradeGrades, state, era: state.era, mode: state.mode };
   $("#view").innerHTML = renderers[state.view] ? renderers[state.view](rows) :
-    state.view === "acquisitions" ? renderAcquisitions(context) : renderFeature(state.view, context);
+    state.view === "acquisitions" ? renderAcquisitions(context) :
+      state.view === "current-matchup" ? renderCurrentMatchup(state) : renderFeature(state.view, context);
   $("#view").setAttribute("aria-labelledby", "view-title");
   for (const button of document.querySelectorAll("[data-view]")) {
     const selected = button.dataset.view === state.view;
@@ -148,6 +173,46 @@ function render() {
     button.setAttribute("aria-pressed", String(selected));
   }
 }
+
+async function updateCurrentSeason(leagueId, week) {
+  state.liveLoading = true;
+  state.liveError = "";
+  render();
+  try {
+    state.liveData = await fetchCurrentSeason(leagueId, { week: week || undefined });
+    state.liveWeek = String(state.liveData.week);
+    state.liveFetchedAt = new Date().toISOString();
+  } catch (error) {
+    state.liveError = error.message || "Could not fetch Sleeper data.";
+  } finally {
+    state.liveLoading = false;
+    render();
+  }
+}
+
+document.addEventListener("submit", (event) => {
+  if (event.target.id !== "live-config") return;
+  event.preventDefault();
+  const leagueId = $("#liveLeagueId").value.trim();
+  if (!/^\d+$/.test(leagueId)) {
+    state.liveError = "Enter a numeric Sleeper league ID.";
+    render();
+    return;
+  }
+  state.liveLeagueId = leagueId;
+  state.liveWeek = "";
+  state.liveStorageNote = "";
+  if (state.liveData?.leagueId !== leagueId) {
+    state.liveData = null;
+    state.liveFetchedAt = "";
+  }
+  try {
+    localStorage.setItem("fantasy-league-history.sleeper-league-id", leagueId);
+  } catch {
+    state.liveStorageNote = "Browser storage is unavailable; your league ID will not persist after this visit.";
+  }
+  void updateCurrentSeason(leagueId);
+});
 
 document.addEventListener("click", (event) => {
   const tradeLink = event.target.closest("[data-trade-report]");
@@ -193,6 +258,16 @@ document.addEventListener("click", (event) => {
   }
 });
 document.addEventListener("change", (event) => {
+  if (event.target.id === "liveWeek") {
+    void updateCurrentSeason(state.liveLeagueId, event.target.value);
+    return;
+  }
+  if (event.target.id === "includeCurrent") {
+    state.includeCurrent = event.target.checked;
+    render();
+    $("#includeCurrent")?.focus();
+    return;
+  }
   if (!["era", "mode", "metric", "scope", "category", "rivalA", "rivalB", "playerManager",
     "position", "minStarts", "playerSort", "draftSeason", "draftManager", "acquisitionSeason",
     "acquisitionManager", "acquisitionScope"].includes(event.target.id)) return;

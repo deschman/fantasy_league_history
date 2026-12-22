@@ -32,6 +32,7 @@
             <div class="toolbar">
               <nav class="tabs" aria-label="History views">
                 <button type="button" class="tab active" data-view="standings" aria-pressed="true">Standings</button>
+                <button type="button" class="tab" data-view="current-matchup" aria-pressed="false">Current matchup</button>
                 <button type="button" class="tab" data-view="champions" aria-pressed="false">Champions</button>
                 <button type="button" class="tab" data-view="seasons" aria-pressed="false">Seasons</button>
                 <button type="button" class="tab" data-view="records" aria-pressed="false">Records</button>
@@ -68,7 +69,7 @@
             <p>Points are not adjusted for changes in scoring rules. Standings use roster totals; rivalries and highlights use weekly scores. Sleeper's 2023 totals contain two one-point differences between these sources. Unknown final placements are excluded from average finish.</p>
             <p>Weekly regular-season records cover 2016–2025 and reconcile with standings. Verified title-bracket wins, starter-level player MVPs, and draft history cover Sleeper 2022–2025 only. ESPN postseason wins are not inferred from finish. See Data coverage for limitations.</p>
             <p>Roster building covers ESPN 2018–2021 regular seasons and Sleeper 2022–2025, crediting actual starter points to the latest recorded draft, trade, or free-agency acquisition by that franchise. Sources carry across seasons and through the ESPN-to-Sleeper import; keeper selections and administrative roster setup do not reset them. Missing or ambiguous histories stay Unknown; team-score adjustments are shown separately.</p>
-            <p>This is an independent league archive, not affiliated with ESPN or Sleeper. Only the exported data is used; there are no live API requests.</p>
+            <p>This is an independent league archive, not affiliated with ESPN or Sleeper. Historical views use exported data. The Current matchup tab makes read-only requests to Sleeper only when you ask it to; your league ID is stored in this browser.</p>
           </details>
         </div>
       </main>
